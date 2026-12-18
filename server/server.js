@@ -263,6 +263,6 @@ async function leallit() {
 }
 process.on('SIGINT', leallit); process.on('SIGTERM', leallit);
 betolt().then(() => {
-  server.listen(PORT, () => console.log('Szerver fut: http://localhost:' + PORT + '  (a hálózaton: http://<a-géped-IP-címe>:' + PORT + ')'));
+  server.listen(PORT, '0.0.0.0', () => console.log('Szerver fut: http://localhost:' + PORT + '  (a hálózaton: http://<a-géped-IP-címe>:' + PORT + ')'));
 });
 module.exports = { server, wss };
