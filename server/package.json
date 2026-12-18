@@ -1,0 +1,12 @@
+{
+  "name": "proyect-terra-szerver",
+  "version": "0.6.0",
+  "description": "Közös többjátékos szerver a proyect-terra játékhoz (WebSocket)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "ws": "^8.23.2"
+  }
+}
