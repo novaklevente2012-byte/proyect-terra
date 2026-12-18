@@ -1,50 +1,54 @@
-# Terraria-szerű játék – 0.5
+# proyect-terra
 
-Böngészős (HTML + JavaScript) 2D pixeljáték: véletlen világ, biomok, barlangok, ércek, fák, bányászás és építés,
-leltár, barkácsolás, többjátékos mód. A játék **egyetlen fájl** (`index.html`), telepítés nélkül fut.
+Böngészős (HTML + JavaScript) 2D pixeljáték, Terraria-ihlette: véletlen világ, biomok, barlangok, ércek, fák,
+bányászás és építés, leltár, barkácsolás, **ellenfelek, fegyverek és harc** – és **közös többjátékos szerver**, ahol mindenki
+ugyanazon a világon játszik, és a világ meg a játékosok állapota megmarad.
+A játék **egyetlen fájl** (`index.html`), telepítés nélkül fut.
 
-## 1. Közzététel GitHub Pages-en (a játék GitHub szerverről fut)
+## 1. A játék közzététele GitHub Pages-en
 
-1. Készíts egy új, **Public** GitHub repót (pl. `terraria`).
-2. A repóban: **Add file → Upload files**, húzd be ennek a mappának a tartalmát
-   (`index.html`, `README.md`, `.nojekyll`, `.gitignore`, a `server` mappa), majd **Commit changes**.
+1. Készíts egy új, **Public** GitHub repót (pl. `proyect-terra`).
+2. A repóban: **Add file → Upload files**, húzd be ennek a mappának a tartalmát (`index.html`, `README.md`, `render.yaml`,
+   `.nojekyll`, `.gitignore`, a `server` mappa), majd **Commit changes**.
 3. **Settings → Pages → Build and deployment → Source: Deploy from a branch**, ág: `main`, mappa: `/ (root)` → **Save**.
-4. 1–2 perc múlva elérhető: `https://FELHASZNÁLÓNEVED.github.io/terraria/`
+4. 1–2 perc múlva elérhető: `https://FELHASZNÁLÓNEVED.github.io/proyect-terra/`
 
-Egyjátékos módban ez azonnal működik (főmenü → *Új játék*). Mentés még nincs (a 0.7-ben jön).
+Egyjátékos módban ez azonnal működik (főmenü → *Új játék*; a játékhoz ellenfelek is tartoznak). Mentés egyjátékos módban még nincs.
 
-## 2. Többjátékos mód
+## 2. Közös szerver: mindenki egy szerveren, és folytatja, ahol abbahagyta
 
-A GitHub Pages csak statikus fájlokat szolgál ki, **a szervert (WebSocket) külön kell futtatni**.
-A játék főmenüjében: *Csatlakozás szerverhez* → szerver címe → *Csatlakozás*.
+A GitHub Pages csak statikus fájlokat szolgál ki, ezért a szerver (WebSocket) külön fut. A legegyszerűbb mód:
+a szerver **ugyanabból a GitHub-repóból települ** egy ingyenes Node-tárhelyre (Render), a **világot és a játékosok adatait**
+pedig egy **titkos GitHub Gistbe** menti, így az újraindítások és az ingyenes tárhely "alvása" után sem vész el semmi.
 
-**A) Saját gépen (a legegyszerűbb):** Node.js telepítése (https://nodejs.org), majd
+**a) Gist a mentésnek** – https://gist.github.com → fájlnév: `proyect-terra-vilag.json`, tartalom: `{}` → **Create secret gist**.
+A cím végén lévő hosszú azonosító a `GIST_ID`.
 
-```
-cd server
-npm install
-node server.js
-```
+**b) Token** – GitHub → Settings → Developer settings → Personal access tokens → *Tokens (classic)* → **Generate new token**,
+csak a **`gist`** jogosultsággal. Ez a `GITHUB_TOKEN`. (Titkos: soha ne tedd a repóba, csak a tárhely beállításába.)
 
-Ezután `http://localhost:8080` – a szerver magát a játékot is kiszolgálja, és a címet előre kitölti.
-A barátaid a hálózatodon: `http://A-GÉPED-IP-CÍME:8080`.
-(A GitHub Pages-es oldalról is csatlakozhatsz: `ws://localhost:8080`, de ez csak a saját gépeden megy,
-mert HTTPS oldalról más gépre csak `wss://` kapcsolat engedélyezett.)
+**c) Szerver telepítése Renderen** – https://render.com → **New → Blueprint** → válaszd ki a repót (a `render.yaml` kitölti a
+beállításokat) → add meg a két titkos változót (`GITHUB_TOKEN`, `GIST_ID`) → **Deploy**. Kapsz egy címet, pl.
+`https://proyect-terra.onrender.com` – ez a szerver a játékot is kiszolgálja, tehát a barátaid közvetlenül itt is játszhatnak.
 
-**B) GitHub Codespaces (felhős, ingyenes keret erejéig):** a repóban *Code → Codespaces → Create codespace*, a terminálban:
-`cd server && npm install && node server.js`. A *Ports* fülön a 8080-as port láthatóságát állítsd **Public**-ra, a kapott
-`https://…-8080.app.github.dev` címet add oda a barátaidnak – ott a játék és a szerver együtt elérhető,
-a cím magától `wss://`-re áll. (A Codespace tétlenség után leáll, a világ a Codespace-szel együtt törlődik.)
+**d) A GitHub Pages-es oldal bekötése** – az `index.html` elején, a `B` beállításoknál írd át:
+`kozosSzerver: 'wss://proyect-terra.onrender.com'` (https → **wss**). Commit után a főmenüben megjelenik a
+**„Játék a közös szerveren”** gomb, amely egy kattintással odavisz. A menü megnyitásakor a játék magától "felébreszti" a szervert,
+és kiírja, hányan játszanak.
 
-**C) Internetre kitett saját szerver:** router portnyitás (8080), vagy alagút (Cloudflare Tunnel, ngrok) –
-az alagút `https://…` címéhez a játékban `wss://…` címet használj. Állandó helyre Node-ot futtató szolgáltatás
-(Render, Railway, Fly.io…) is jó, a `server` mappa indítóparancsa: `npm install && node server.js`.
+Tudnivalók:
+* Az ingyenes Render-szerver tétlenség után elalszik; az első csatlakozás ilyenkor akár 1 percig is tarthat. A játék ezt kijelzi.
+* Ha a kapcsolat menet közben megszakad, a játék néhány másodpercenként **újracsatlakozik**.
+* A **neved** a böngésződhöz kötött titkos azonosítóval védett: ugyanazzal a névvel másik böngészőből / gépről nem lehet belépni
+  (más névvel igen). A szerver megjegyzi a leltáradat, a felszerelésedet, a helyedet és az életedet.
+* Ha a Gist indításkor nem érhető el, a szerver **nem írja felül** a meglévő mentést (csak helyben ment).
+* A szerver a világot és az ellenfeleket kezeli (a módosításokat ellenőrzi); a mozgás és a leltár a játékosnál van,
+  ezért barátok közti játékra való, nem csalásbiztos.
 
-Szerver beállítások (környezeti változók): `PORT` (alap 8080), `MAG` (a világ magja), `VILAG_FAJL` (a mentés helye).
-A világot a szerver percenként és leállításkor elmenti (`vilag.dat`). Új világhoz töröld ezt a fájlt.
-
-> A szerver a világot és az eldobott tárgyakat kezeli (a módosításokat ellenőrzi), a mozgás és a leltár a játékosnál van,
-> ezért barátok közti játékra való, nem csalásbiztos.
+**Más lehetőségek:** saját gépen `cd server && npm install && node server.js` → `http://localhost:8080` (a hálózaton
+`http://A-GÉPED-IP-CÍME:8080`); GitHub Codespaces (ideiglenes, a *Ports* fülön a 8080-at tedd Public-ra); alagút
+(Cloudflare Tunnel, ngrok). HTTPS-es oldalról csak `wss://` vagy `localhost` cím érhető el.
+Szerver-beállítások (környezeti változók): `PORT`, `MAG` (új világ magja), `VILAG_FAJL` (helyi mentés), `GITHUB_TOKEN`, `GIST_ID`.
 
 ## 3. Irányítás
 
@@ -52,8 +56,8 @@ A világot a szerver percenként és leállításkor elmenti (`vilag.dat`). Új 
 |---|---|
 | A / D (nyilak) | mozgás |
 | SPACE | ugrás |
-| Bal egér (nyomva tartva) | bányászás |
-| Jobb egér | blokk / állomás lerakása |
+| Bal egér (nyomva tartva) | bányászás · kardnál / íjnál: támadás · gyógyitalnál: ivás |
+| Jobb egér (Mac: Ctrl+kattintás) | blokk / állomás lerakása |
 | E | leltár és felszerelés |
 | C | barkácsolás |
 | 1–9, 0 / görgő | gyorselérési sáv |
@@ -62,15 +66,20 @@ A világot a szerver percenként és leállításkor elmenti (`vilag.dat`). Új 
 | K | infósáv (koordináták, FPS) |
 | R | vissza a kezdőpontra |
 | Esc | ablakok bezárása / szünet menü |
-| F4 | teszt-készlet (blokkok, állomások, páncélok) |
+| F4 | teszt-készlet |
 
-## 4. Barkácsolás röviden
+## 4. Harc és barkácsolás röviden
 
-Munkapad (10 fa) → Kemence (20 kő + 4 fa, munkapadnál) → rudak (érc a kemencében) → Üllő (5 vasrúd) → vas- és aranyeszközök, páncélok.
-A recepthez az állomásnak 5 blokkon belül kell lennie.
+* **Ellenfelek:** nyálka (a felszínen ugrál), zombi (barlangokban jár, átugrik 1–2 blokkot), denevér (barlangokban repül).
+  Zsákmány: zselé, szén, gyógyital.
+* **Fegyverek:** fa- / vas- / aranykard (csapás), fa- és vas íj (nyíl kell hozzá). **Élet:** 100, a páncél védelme levonódik a sebzésből,
+  5 mp sebződés nélkül lassan gyógyulsz; 0 életnél 3 mp múlva a kezdőponton éledsz újra.
+* **Barkácsolás:** Munkapad (10 fa) → Kemence (20 kő + 4 fa) → rudak → Üllő (5 vasrúd) → vas- és aranyeszközök, páncélok, kardok;
+  nyíl (1 fa + 1 kő → 15 db), gyógyital (3 zselé + 1 üveg). A recepthez az állomásnak 5 blokkon belül kell lennie.
 
 ## 5. Fájlok
 
-* `index.html` – a teljes játék (grafika, világgenerálás, menü, barkácsolás, kliens). A kód elején a `B` objektum a beállításokkal.
-* `server/server.js` – a többjátékos szerver, `server/vilaggen.js` – a közös világgenerátor, `server/package.json` – függőség (`ws`).
-* A világgenerátor a `index.html`-ben és a `server/vilaggen.js`-ben is benne van. Ha módosítod, **mindkettőben** írd át.
+* `index.html` – a teljes játék (grafika, világgenerálás, menü, harc, barkácsolás, kliens). A kód elején a `B` objektumban a beállítások.
+* `server/server.js` – a közös szerver; `server/vilaggen.js` és `server/harc.js` – a világgenerátor és az ellenfél-/harckód
+  (ugyanez a két modul be van ágyazva az `index.html`-be is; ha módosítod, **mindkét helyen** írd át).
+* `render.yaml` – a Render-telepítés leírása.

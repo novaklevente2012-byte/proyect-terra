@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Terraria-szerű játék – 0.5</title>
+<title>proyect-terra – 0.6</title>
 <style>
   html, body { margin: 0; height: 100%; background: #0d0d12; overflow: hidden; }
   #menu { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; z-index: 10;
@@ -37,9 +37,10 @@
   style="display:none;position:fixed;left:50%;bottom:24px;transform:translateX(-50%);width:640px;padding:10px 14px;font:18px 'Segoe UI',Arial,sans-serif;background:rgba(10,12,30,.94);color:#fff;border:2px solid #ffe14a;border-radius:6px;z-index:5">
 <div id="menu" hidden>
   <div class="panel" id="m-fo">
-    <h1>Terraria-szerű játék</h1><div class="alcim">0.5 · barkácsolás · többjátékos mód</div>
+    <h1>proyect-terra</h1><div class="alcim">0.6 · harc · barkácsolás · közös szerver</div>
     <label>A neved<input type="text" id="i-nev" maxlength="16" autocomplete="off" placeholder="pl. Mester"></label>
     <button id="b-uj">Új játék (egyjátékos)</button>
+    <button id="b-kozos" hidden>Játék a közös szerveren</button><div class="kis" id="kozos-allapot" style="text-align:center"></div>
     <button id="b-csat">Csatlakozás szerverhez</button>
     <button id="b-beall">Beállítások</button>
     <button id="b-sugo">Irányítás / súgó</button>
@@ -66,7 +67,7 @@
     <h2>Irányítás</h2>
     <table>
       <tr><td>A / D</td><td>mozgás (nyilak is)</td></tr><tr><td>SPACE</td><td>ugrás</td></tr>
-      <tr><td>Bal egér</td><td>bányászás (tartsd nyomva)</td></tr><tr><td>Jobb egér</td><td>blokk / állomás lerakása</td></tr>
+      <tr><td>Bal egér</td><td>bányászás · kard/íj: támadás · gyógyital: ivás</td></tr><tr><td>Jobb egér</td><td>blokk / állomás lerakása</td></tr>
       <tr><td>E</td><td>leltár és felszerelés</td></tr><tr><td>C</td><td>barkácsolás</td></tr>
       <tr><td>1–9, 0 / görgő</td><td>gyorselérési sáv</td></tr><tr><td>Q</td><td>eldob (Shift+Q: az egész köteg)</td></tr>
       <tr><td>Enter</td><td>chat (szerveren)</td></tr><tr><td>K</td><td>infósáv ki/be</td></tr>
@@ -153,6 +154,17 @@
     }
     erc(T.SZEN, 170 * SC | 0, 8, 80, 7); erc(T.REZ, 110 * SC | 0, 12, 70, 6);
     erc(T.VAS, 70 * SC | 0, 30, 100, 5); erc(T.ARANY, 40 * SC | 0, 55, 100, 4);
+    // a kezdőpont körül a felszín mindig ép marad: a barlangbejáratok itt nem nyithatnak lyukat
+    for (let x = CX - 10; x <= CX + 10; x++) {
+      const h = mh[x];
+      for (let y = Math.max(3, h - 10); y <= h; y++) {
+        const d = h - y; let t = T.KO;
+        if (bm[x] === 0) { if (d === 0) t = T.FU; else if (d <= rt[x]) t = T.FOLD; }
+        else if (bm[x] === 1) { if (d < rt[x] + 11) t = T.HOMOKKO; if (d < rt[x] + 7) t = T.HOMOK; }
+        else { if (d === 0) t = T.HO; else if (d <= rt[x]) t = T.JEG; }
+        v[y * W + x] = t;
+      }
+    }
     let utolso = -10;
     for (let x = 4; x < W - 4; x++) {
       if (bm[x] !== 0 || x - utolso <= 4 || (x >= CX - 2 && x <= CX + 2) || ri(1, 100) >= 24 || v[mh[x] * W + x] !== T.FU) continue;
@@ -170,14 +182,130 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else gyoker.VILAGGEN = api;
 })(typeof window !== 'undefined' ? window : globalThis);
 
+/* =====================================================================
+   ELLENFELEK ÉS HARC – közös kód (a böngészős játék és a szerver is ezt használja)
+   Koordináták: x = közép, y = talp (felfelé nő), képpontban. 1 csempe = 32 képpont.
+   ===================================================================== */
+(function (gyoker) {
+  'use strict';
+  const CS = 32;
+  // hp = élet, dmg = sebzés érintésre, w/h = ütközési doboz, ellenallas = lökés-ellenállás (0..1)
+  const TIPUS = {
+    1: { nev: 'Nyálka', hp: 14, dmg: 8, w: 28, h: 22, ellenallas: 0.1 },
+    2: { nev: 'Zombi', hp: 40, dmg: 14, w: 22, h: 56, ellenallas: 0.3 },
+    3: { nev: 'Denevér', hp: 10, dmg: 10, w: 24, h: 14, ellenallas: 0 },
+  };
+  function uj(tip, x, y, id, varians) {
+    return { id, t: tip, x, y, vx: 0, vy: 0, hp: TIPUS[tip].hp, nez: 1, foldon: false, blokk: false, anim: 0, ido: 30, hurt: 0, kor: 0, v: varians || 0, sebCd: {} };
+  }
+  function dobozUtkozik(c, x, y, w, h) {
+    const x0 = Math.floor((x - w / 2) / CS), x1 = Math.floor((x + w / 2 - 0.001) / CS), y0 = Math.floor(y / CS), y1 = Math.floor((y + h - 0.001) / CS);
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (c.szilard(tx, ty)) return true;
+    return false;
+  }
+  function mozgat(e, c) {
+    const t = TIPUS[e.t], w = t.w, h = t.h;
+    e.x += e.vx; e.blokk = false;
+    if (dobozUtkozik(c, e.x, e.y, w, h)) {
+      e.x -= e.vx; const s = Math.sign(e.vx);
+      for (let k = 0, n = Math.ceil(Math.abs(e.vx)); k < n && !dobozUtkozik(c, e.x + s, e.y, w, h); k++) e.x += s;
+      e.vx = 0; e.blokk = true;
+    }
+    e.y += e.vy; e.foldon = false;
+    if (dobozUtkozik(c, e.x, e.y, w, h)) {
+      e.y -= e.vy; const s = Math.sign(e.vy);
+      for (let k = 0, n = Math.ceil(Math.abs(e.vy)); k < n && !dobozUtkozik(c, e.x, e.y + s, w, h); k++) e.y += s;
+      if (e.vy < 0) e.foldon = true; e.vy = 0;
+    }
+  }
+  function legkozelebbi(jatekosok, x, y) {
+    let b = null, bd = Infinity;
+    for (const p of jatekosok) { if (p.halott) continue; const dx = p.x - x, dy = p.y + 31 - y, d = Math.hypot(dx, dy); if (d < bd) { bd = d; b = { x: p.x, y: p.y + 31, dx, dy, tav: d }; } }
+    return b;
+  }
+  function lep(e, c) {
+    e.kor++; if (e.hurt > 0) e.hurt--;
+    const cel = legkozelebbi(c.jatekosok, e.x, e.y + TIPUS[e.t].h / 2);
+    if (e.t === 1) {                                              // nyálka: ugrál a játékos felé
+      if (e.foldon) {
+        e.vx *= 0.7; if (Math.abs(e.vx) < 0.2) e.vx = 0;
+        if (--e.ido <= 0 && cel && cel.tav < 1100) {
+          const d = Math.sign(cel.dx) || 1; e.nez = d; e.vx = d * (2.4 + c.rng() * 1.2); e.vy = 8 + c.rng() * 2.5; e.foldon = false; e.ido = 45 + Math.floor(c.rng() * 50);
+        } else if (e.ido <= 0) e.ido = 30;
+      }
+      e.vy = Math.max(e.vy - 0.5, -16);
+    } else if (e.t === 2) {                                       // zombi: közeledik, átugorja az akadályokat
+      if (cel && cel.tav < 1000) { const d = Math.sign(cel.dx) || 1; e.nez = d; e.vx = Math.max(-1.5, Math.min(1.5, e.vx + d * 0.15)); } else e.vx *= 0.85;
+      if (e.blokk && e.foldon) { e.vy = 8.5; e.foldon = false; }
+      e.vy = Math.max(e.vy - 0.5, -16);
+      if (e.foldon && Math.abs(e.vx) > 0.3) e.anim++;
+    } else {                                                      // denevér: kerengve repül
+      if (cel && cel.tav < 900) {
+        const dx = cel.x - e.x, dy = cel.y + 40 - e.y, d = Math.hypot(dx, dy) || 1;
+        e.vx += dx / d * 0.10 + Math.cos(e.kor * 0.11) * 0.06; e.vy += dy / d * 0.10 + Math.sin(e.kor * 0.17) * 0.06;
+      } else { e.vx += (c.rng() - 0.5) * 0.1; e.vy += (c.rng() - 0.5) * 0.1; }
+      const v = Math.hypot(e.vx, e.vy); if (v > 2.6) { e.vx *= 2.6 / v; e.vy *= 2.6 / v; }
+      e.vx *= 0.99; e.vy *= 0.99; if (Math.abs(e.vx) > 0.2) e.nez = Math.sign(e.vx);
+    }
+    mozgat(e, c);
+    if (e.x < 20) e.x = 20; if (e.x > c.W * CS - 20) e.x = c.W * CS - 20; if (e.y < 0) { e.y = 0; e.vy = 0; }
+  }
+  function sebez(e, dmg, kx) {                                    // igaz, ha az ellenfél meghalt
+    e.hp -= dmg; e.hurt = 12;
+    const k = 1 - TIPUS[e.t].ellenallas; e.vx = kx * 4.5 * k; e.vy = Math.max(e.vy, 3.5 * k); e.foldon = false;
+    return e.hp <= 0;
+  }
+  function utkozik(e, px, py) {                                   // a játékos (24 x 62) és az ellenfél doboza
+    const t = TIPUS[e.t];
+    return px - 12 < e.x + t.w / 2 && px + 12 > e.x - t.w / 2 && py < e.y + t.h && py + 62 > e.y;
+  }
+  function spawnKiserlet(c, ellenek) {
+    const ps = c.jatekosok.filter(p => !p.halott);
+    if (!ps.length || ellenek.length >= (c.max || 12)) return null;
+    const p = ps[Math.floor(c.rng() * ps.length)];
+    let kozel = 0; for (const e of ellenek) if (Math.abs(e.x - p.x) < 1900 && Math.abs(e.y - p.y) < 1300) kozel++;
+    if (kozel >= 5) return null;
+    const ri = (a, b) => a + Math.floor(c.rng() * (b - a + 1));
+    const ptx = Math.floor(p.x / CS), pty = Math.floor(p.y / CS);
+    for (let k = 0; k < 14; k++) {
+      const tx = ptx + (c.rng() < 0.5 ? -1 : 1) * ri(34, 48); if (tx < 6 || tx > c.W - 7) continue;     // a képernyőn kívül
+      const h = c.magassag[tx];
+      if (pty >= h - 22 && c.rng() < 0.55) {                       // felszín: nyálka
+        const ty = h + 1;
+        if (!c.szilard(tx, ty) && !c.szilard(tx, ty + 1) && c.szilard(tx, h)) return uj(1, tx * CS + 16, ty * CS, c.kovId(), c.biom(tx));
+      } else {                                                     // föld alatt: denevér, zombi
+        const ty = pty + ri(-16, 14); if (ty < 6 || ty > h - 7) continue;
+        if (c.szilard(tx, ty) || c.szilard(tx, ty + 1) || c.szilard(tx, ty + 2)) continue;
+        if (c.rng() < 0.4) return uj(3, tx * CS + 16, ty * CS + 4, c.kovId(), 0);
+        if (c.szilard(tx, ty - 1)) return uj(2, tx * CS + 16, ty * CS, c.kovId(), 0);
+      }
+    }
+    return null;
+  }
+  function kellEltavolit(e, c) {
+    let min = Infinity; for (const p of c.jatekosok) min = Math.min(min, Math.hypot(p.x - e.x, p.y - e.y));
+    return min > 4500 || (e.kor > 60 * 90 && min > 1900);
+  }
+  // Zsákmány: [[tárgy-azonosító, darab], ...]. 304 zselé, 305 gyógyital, 8 szén
+  function zsakmany(e, rng) {
+    const ri = (a, b) => a + Math.floor(rng() * (b - a + 1)), l = [];
+    if (e.t === 1) l.push([304, ri(1, 3)]);
+    else if (e.t === 2) { l.push([8, ri(1, 3)]); if (rng() < 0.1) l.push([305, 1]); }
+    else if (rng() < 0.5) l.push([304, 1]);
+    return l;
+  }
+  const api = { CS, TIPUS, uj, lep, sebez, utkozik, spawnKiserlet, kellEltavolit, zsakmany, mozgat };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else gyoker.HARC = api;
+})(typeof window !== 'undefined' ? window : globalThis);
+
 </script>
 <script>
 'use strict';
 /* =====================================================================
-   TERRARIA-SZERŰ JÁTÉK – 0.5 (HTML + JavaScript, barkácsolás + többjátékos mód)
+   PROYECT-TERRA – 0.6 (HTML + JavaScript: harc, ellenfelek, fegyverek, közös szerver)
    Egyetlen fájl: nyisd meg böngészőben. Minden beállítás a "B" objektumban van.
    Irányítás:  A/D mozgás · SPACE ugrás · bal egér bányászat · jobb egér lerakás
-               E leltár · C barkácsolás · 1-9,0 gyorselérési sáv (vagy görgő) · Q eldob (Shift+Q: az egész köteg)
+               E leltár · C barkácsolás · bal egér kardnál/íjnál: támadás · 1-9,0 gyorselérési sáv (vagy görgő) · Q eldob (Shift+Q: az egész köteg)
                Enter chat · M csatlakozás szerverhez · K infó/koordináták · R kezdőpont · N új világ · F4 teszt-készlet
    ===================================================================== */
 
@@ -190,6 +318,7 @@ const B = {
   csakanyEro: 1, fejszeEro: 1, kezEro: 0.2, rosszEszkoz: 0.35,                   // bányászási sebesség-szorzók
   elerhetoTav: 192,                         // meddig ér el a játékos (képpont, 6 csempe)
   lerakasVarakozas: 6,                      // lépés két lerakás között
+  kozosSzerver: '',                         // pl. 'wss://terraria-neved.onrender.com' – ha kitöltöd, a főmenüben megjelenik a "Játék a közös szerveren" gomb
   magnesTav: 96, felvetelTav: 26,           // eldobott tárgyak vonzása / felvétele
 };
 const W = B.vilagSzeles, H = B.vilagMagas, CS = B.csempe, VW = B.nezetSzeles, VH = B.nezetMagas, CX = W >> 1;
@@ -206,6 +335,7 @@ const PAL = {
   X:'#141414', Z:'#ffe14a', W:'#ffffff', N:'#202020',
   b:'#5a3a1e', c:'#7a5230', l:'#9a6c3c', p:'#2e7d32', h:'#43a047', V:'#66bb6a', x:'#c08a52',
   M:'#a85a22', I:'#c9ccd6', J:'#8f94a6', Y:'#fff0a0', '1':'rgba(200,235,255,0.35)', '2':'rgba(255,255,255,0.85)',
+  '3':'#7da86a', '4':'#5cd65c', '5':'#b8f0b8', '6':'#6b5b3a', '7':'#4a4a6a', '8':'#4a3a5a', '9':'#d94a4a',
 };
 const ART = {
   fu:     ["HHGHHGHH","GGgGGgGG","DgDDgDDg","DDDdDDDd","DdDDDDdd","DDDDeDDd","dDDDDDDd","dddddddd"],
@@ -234,6 +364,15 @@ const ART = {
   uveg:   ["22222222","21111112","21121112","21211112","21111112","21111212","21111112","22222222"],
   rud:    ["........","........","..aaaaa.",".abbbbaa","abbbbbaz","aaaaaazz",".zzzzzz.","........"],
   kard:   [".......S","......SS",".....SS.","....SS..","...SS...","bbSS....",".bb.....","b.b....."],
+  nyalka: ["........","..4444..",".455554.","44E44E44","44444444","44444444",".444444.","........"],
+  zombi_1:["..3333..",".333333.",".3E33E3.",".333333.","..3333..","66666666","36666663","36666663","36666663","36666663",".666666.",".777777.",".777777.",".77..77.",".77..77.",".OO..OO."],
+  zombi_2:["..3333..",".333333.",".3E33E3.",".333333.","..3333..","66666666","36666663","36666663","36666663","36666663",".666666.",".777777.","..7777..","..7777..","..7777..","..OOOO.."],
+  denever1:["........","8......8","88.88.88","88888888",".888888.","..8EE8..","..8..8..","........"],
+  denever2:["........","........","..8888..","88888888","88.88.88","8.8EE8.8","..8..8..","........"],
+  zsele:  ["........","........","...44...","..4444..",".445544.",".444444.","..4444..","........"],
+  ital:   ["...bb...","...cc...","..jjjj..",".j9999j.",".j9999j.",".j9999j.","..jjjj..","........"],
+  nyil:   ["......S.",".....SS.","....bb..","...bb...","..bb....",".bb.....","Y.......","YY......"],
+  ij:     ["..bb....",".b.c....","b..c....","b..c....","b..c....","b..c....",".b.c....","..bb...."],
   kurzor: ["ZZZZZZZZ","Z......Z","Z......Z","Z......Z","Z......Z","Z......Z","Z......Z","ZZZZZZZZ"],
 };
 const CRACKS = [
@@ -253,7 +392,7 @@ const szinCsere = (rows, m) => rows.map(r => r.replace(/./g, ch => (m[ch] !== un
   const fem = { rez: { S: 'U', s: 'M' }, vas: { S: 'I', s: 'J' }, arany: { S: 'A', s: 'a' } };
   const rud = { rez: { a: 'u', b: 'U', z: 'M' }, vas: { a: 'L', b: 'I', z: 'J' }, arany: { a: 'Y', b: 'A', z: 'a' } };
   for (const k in fem) { ART[k + 'csakany'] = szinCsere(ART.csakany, fem[k]); ART[k + 'fejsze'] = szinCsere(ART.fejsze, fem[k]); ART[k + 'rud'] = szinCsere(ART.rud, rud[k]); }
-  ART.fakard = szinCsere(ART.kard, { S: 'x' }); ART.vaskard = szinCsere(ART.kard, { S: 'I' });
+  ART.fakard = szinCsere(ART.kard, { S: 'x' }); ART.vaskard = szinCsere(ART.kard, { S: 'I' }); ART.aranykard = szinCsere(ART.kard, { S: 'A' }); ART.vasij = szinCsere(ART.ij, { b: 'J', c: 'I' });
   const vasP = { b: 'J', c: 'I', l: 'L' };
   ART.vassisak = szinCsere(ART.sisak, vasP); ART.vasmellvert = szinCsere(ART.mellvert, vasP); ART.vaslabvert = szinCsere(ART.labvert, vasP);
 })();
@@ -307,8 +446,15 @@ const eszkoz = (id, nev, tipus, ero, art) => { TARGY[id] = { id, nev, tipus, sta
 eszkoz(101, 'Rézcsákány', 'csakany', B.csakanyEro, 'rezcsakany');  eszkoz(102, 'Rézfejsze', 'fejsze', B.fejszeEro, 'rezfejsze');
 eszkoz(103, 'Vascsákány', 'csakany', 1.6, 'vascsakany');            eszkoz(104, 'Vasfejsze', 'fejsze', 1.6, 'vasfejsze');
 eszkoz(105, 'Aranycsákány', 'csakany', 2.2, 'aranycsakany');        eszkoz(106, 'Aranyfejsze', 'fejsze', 2.2, 'aranyfejsze');
-TARGY[110] = { id: 110, nev: 'Fakard', tipus: 'fegyver', sebzes: 7, stack: 1, art: 'fakard', leiras: 'Fegyver – sebzés 7 (a harc a 0.6-ban jön)' };
-TARGY[111] = { id: 111, nev: 'Vaskard', tipus: 'fegyver', sebzes: 14, stack: 1, art: 'vaskard', leiras: 'Fegyver – sebzés 14 (a harc a 0.6-ban jön)' };
+const fegyver = (id, nev, faj, sebzes, ido, kb, art, leiras) => { TARGY[id] = { id, nev, tipus: 'fegyver', faj, sebzes, ido, kb, stack: 1, art, leiras }; };
+fegyver(110, 'Fakard', 'kard', 7, 26, 4, 'fakard', 'Kard – sebzés 7. Bal egér: csapás.');
+fegyver(111, 'Vaskard', 'kard', 14, 22, 5, 'vaskard', 'Kard – sebzés 14. Bal egér: csapás.');
+fegyver(112, 'Aranykard', 'kard', 20, 18, 5.5, 'aranykard', 'Kard – sebzés 20, gyors. Bal egér: csapás.');
+fegyver(113, 'Fa íj', 'ij', 8, 28, 3, 'ij', 'Íj – sebzés 8. Nyilat használ. Bal egér: lövés.');
+fegyver(114, 'Vas íj', 'ij', 13, 22, 3.5, 'vasij', 'Íj – sebzés 13. Nyilat használ. Bal egér: lövés.');
+TARGY[304] = { id: 304, nev: 'Zselé', tipus: 'anyag', stack: 999, art: 'zsele', leiras: 'Nyálkából. Gyógyitalhoz.' };
+TARGY[305] = { id: 305, nev: 'Gyógyital', tipus: 'ital', gyogy: 50, stack: 30, art: 'ital', leiras: 'Gyógyít 50 életet. Bal egér: ivás.' };
+TARGY[306] = { id: 306, nev: 'Nyíl', tipus: 'loszer', stack: 999, art: 'nyil', leiras: 'Lőszer íjhoz.' };
 const vert = (id, nev, equip, ved, art) => { TARGY[id] = { id, nev, tipus: 'felszereles', equip, vedelem: ved, stack: 1, art, leiras: 'Védelem +' + ved }; };
 vert(201, 'Fa sisak', 'fej', 1, 'sisak');         vert(202, 'Fa mellvért', 'test', 2, 'mellvert');   vert(203, 'Fa lábvért', 'lab', 1, 'labvert');
 vert(204, 'Vas sisak', 'fej', 3, 'vassisak');     vert(205, 'Vas mellvért', 'test', 4, 'vasmellvert'); vert(206, 'Vas lábvért', 'lab', 3, 'vaslabvert');
@@ -519,8 +665,10 @@ function kijeloltTargy() { const s = leltar[kijelolt]; return s ? TARGY[s.id] : 
 
 // --- bányászás és lerakás
 function banyaszat() {
+  const fd = kijeloltTargy();
+  if (fd && (fd.tipus === 'fegyver' || fd.tipus === 'ital')) { banya.tx = -1; banya.hala = 0; return; }     // a kard/íj/ital nem bányászik
   const m = egerCsempe();
-  if (!(egerNyomva.bal && m.elerheto && m.ty > 2 && !felulet())) { banya.tx = -1; banya.hala = 0; return; }
+  if (!(egerNyomva.bal && !egerNyomva.jobb && m.elerheto && m.ty > 2 && !felulet())) { banya.tx = -1; banya.hala = 0; return; }
   const t = csempe(m.tx, m.ty);
   if (!t) { banya.tx = -1; banya.hala = 0; return; }
   if (banya.tx !== m.tx || banya.ty !== m.ty) { banya.tx = m.tx; banya.ty = m.ty; banya.hala = 0; }
@@ -553,7 +701,8 @@ function lerakas() {
 function tesztKeszlet() {
   [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 14].forEach(id => hozzaad(id, 99));
   [15, 16, 17].forEach(id => hozzaad(id, 1));
-  [201, 202, 203].forEach(id => hozzaad(id, 1));
+  [201, 202, 203, 204, 205, 206, 110, 111, 112, 113, 114].forEach(id => hozzaad(id, 1));
+  hozzaad(306, 99); hozzaad(305, 5); hozzaad(304, 10);
 }
 function visszaAKezdopontra() { jatekosLetrehozas(); }
 function ujJatek(m) {
@@ -590,9 +739,14 @@ function egerLe(e) {
   if (s) { if (leltarNyitva) slotKattintas(s.ref, gomb, e.shiftKey); else if (e.button === 0 && s.ref.tipus === 'inv') kijelolt = s.ref.i; return; }
   if (felulet()) return;
   if (leltarNyitva && kezben) { kezbenDobas(); return; }
-  if (e.button === 0) egerNyomva.bal = true; else if (e.button === 2) egerNyomva.jobb = true;
+  ctrlKlikk = (e.button === 0 && !!e.ctrlKey);                                   // Mac: a Ctrl + kattintás a jobb klikk
+  if (e.button === 2 || ctrlKlikk) egerNyomva.jobb = true; else if (e.button === 0) egerNyomva.bal = true;
 }
-function egerFel(e) { if (e.button === 0) egerNyomva.bal = false; else if (e.button === 2) egerNyomva.jobb = false; }
+let ctrlKlikk = false;
+function egerFel(e) {
+  if (e.button === 2 || (e.button === 0 && ctrlKlikk)) { egerNyomva.jobb = false; if (e.button === 0) ctrlKlikk = false; }
+  else if (e.button === 0) egerNyomva.bal = false;
+}
 function gorgo(e) {
   if (craftNyitva && mouse.x >= CRX - 10 && mouse.x < CRX + CRW + 10 && mouse.y >= CRY - 64) { craftGorg = Math.max(0, Math.min(Math.max(0, RECEPT.length - LATHATO), craftGorg + (e.deltaY > 0 ? 1 : -1))); if (e.preventDefault) e.preventDefault(); return; }
   kijelolt = (kijelolt + (e.deltaY > 0 ? 1 : 9)) % 10; if (e.preventDefault) e.preventDefault(); }
@@ -651,17 +805,15 @@ function rajzol() {
   // eldobott tárgyak
   for (const d of dobott) { const kep = KEP.kis[d.id]; ctx.drawImage(kep, Math.round(VW / 2 + d.x - cx - 12), Math.round(VH / 2 - (d.y - cy) - 12)); }
   masokRajz(cx, cy);
+  ellenekRajz(cx, cy);
   // játékos
+  if (harc.halott) ctx.globalAlpha = 0.25; else if (harc.sebezhetetlen > 0 && harc.sebezhetetlen % 6 < 3) ctx.globalAlpha = 0.45;
   const kulcs = !P.foldon ? 'ugrik' : (Math.abs(P.vx) > 0.5 ? (Math.floor(P.anim / 6) % 2 ? 'fut2' : 'fut1') : 'all');
   const px = VW / 2 + Math.round(P.x) - cx, py = VH / 2 - (Math.round(P.y) + 64 - cy);
   ctx.save(); ctx.translate(px, 0); ctx.scale(P.nez, 1); ctx.drawImage(KEP.jatekos[kulcs], -16, py);
-  const def = kijeloltTargy();
-  if (def && (def.tipus === 'csakany' || def.tipus === 'fejsze' || def.tipus === 'blokk')) {   // a kézben tartott tárgy
-    const mozog = banya.tx >= 0 || egerNyomva.jobb;
-    ctx.translate(10, py + 36); ctx.rotate(mozog ? Math.sin(P.swing * 0.45) * 0.9 - 0.2 : 0.25);
-    ctx.drawImage(KEP.kis[def.id], -4, -20);
-  }
-  ctx.restore();
+  kezbenRajz(kijeloltTargy(), py);
+  ctx.restore(); ctx.globalAlpha = 1;
+  nyilakRajz(cx, cy); szovegekRajz(cx, cy);
   felsorRajz();
 }
 function felsorRajz() {
@@ -691,7 +843,7 @@ function felsorRajz() {
       'Kurzor: ' + mc.tx + ', ' + mc.ty + (mc.elerheto ? '' : '  (túl messze)'), 'FPS: ' + fps + '   lépés/mp: ' + lepesMp, 'Világ: ' + (W * H).toLocaleString('hu-HU') + ' csempe   mag: ' + mag, net.online ? 'Online: ' + (net.mas.size + 1) + ' játékos' : 'Egyjátékos'];
     sorok.forEach((s, i) => szoveg(s, VW - 20, 20 + i * 26, 20, '#fff', 'right'));
   }
-  craftRajz(); chatRajz(); ertesitesRajz();
+  craftRajz(); chatRajz(); ertesitesRajz(); harcHud();
   szoveg('A/D mozgás · SPACE ugrás · bal egér bányász · jobb egér lerak · E leltár · C barkácsolás · Q eldob · 1-0 sáv · Enter chat · K infó · R kezdőpont · Esc menü · F4 teszt-készlet', 20, VH - 30, 18, 'rgba(255,255,255,0.75)');
 }
 function tooltip(def, n) { tooltipSorok([def.nev + (n > 1 ? '  ×' + n : ''), def.leiras || '']); }
@@ -720,6 +872,10 @@ const RECEPT = [
   [111, 1, [[302, 8]], 'ullo'],
   [204, 1, [[302, 10]], 'ullo'], [205, 1, [[302, 16]], 'ullo'], [206, 1, [[302, 12]], 'ullo'],
   [105, 1, [[303, 12], [14, 4]], 'ullo'], [106, 1, [[303, 9], [14, 3]], 'ullo'],
+  [112, 1, [[303, 8]], 'ullo'],                    // Aranykard
+  [113, 1, [[14, 12]], 'munkapad'], [114, 1, [[302, 10]], 'ullo'],      // Fa íj, Vas íj
+  [306, 15, [[14, 1], [3, 1]], 'munkapad'],        // 15 nyíl: 1 fa + 1 kő
+  [305, 1, [[304, 3], [18, 1]], 'munkapad'],       // Gyógyital: 3 zselé + 1 üveg
 ];
 const craftAllapot = { szam: {}, all: {}, lista: [], ok: [] };
 function craftFrissit() {                        // mi van meg, mely állomások vannak a közelben, mi készíthető el
@@ -783,7 +939,7 @@ function craftRajz() {
 }
 
 // ---------- 13. TÖBBJÁTÉKOS (0.5) ----------
-const net = { ws: null, online: false, varakozik: false, id: 0, mas: new Map(), chat: [], ert: null, szamlalo: 0, udv: null };
+const net = { ws: null, online: false, varakozik: false, id: 0, mas: new Map(), chat: [], ert: null, szamlalo: 0, udv: null, url: '', hiba: '', ujraSzam: 0, kilepes: false, utolsoMent: '' };
 function halozatKuld(o) { if (net.ws && net.ws.readyState === 1) net.ws.send(JSON.stringify(o)); }
 function ertesites(s) { net.ert = { s, ido: performance.now() }; }
 function chatHozzaad(nev, msg) { net.chat.push({ nev, msg, ido: performance.now() }); if (net.chat.length > 50) net.chat.shift(); }
@@ -800,13 +956,13 @@ function csempeBeallit(tx, ty, id) {              // blokk módosítása; szerve
 function dobasKuld(id, n, x, y, vx, vy, keses) {  // tárgy eldobása: szerveren a szerver hozza létre mindenkinek
   if (net.online) halozatKuld({ t: 'dobas', id, n, x, y, vx, vy }); else targyDobas(id, n, x, y, vx, vy, keses);
 }
-function csatlakozas(url, vissza) {              // vissza(siker, üzenet): a menü ezzel kap értesítést
-  if (net.ws) { try { net.ws.close(); } catch (e) {} }
+function csatlakozas(url, vissza, idokorlat) {     // vissza(siker, üzenet): a menü ezzel kap értesítést
+  if (net.ws) { const regi = net.ws; net.ws = null; try { regi.close(); } catch (e) {} }
   let ws; try { ws = new WebSocket(url); } catch (e) { if (vissza) vissza(false, 'Érvénytelen szervercím.'); return; }
-  ws.binaryType = 'arraybuffer'; net.ws = ws; net.varakozik = true; let siker = false;
-  const ido = setTimeout(() => { if (!siker) { try { ws.close(); } catch (e) {} } }, 10000);
+  ws.binaryType = 'arraybuffer'; net.ws = ws; net.varakozik = true; net.url = url; net.hiba = ''; net.kilepes = false; let siker = false;
+  const ido = setTimeout(() => { if (!siker) { try { ws.close(); } catch (e) {} } }, idokorlat || 15000);
   net.sikerJelez = () => { siker = true; clearTimeout(ido); if (vissza) vissza(true, ''); };
-  ws.onopen = () => halozatKuld({ t: 'hello', nev: jatekosNev() });
+  ws.onopen = () => halozatKuld({ t: 'hello', nev: jatekosNev(), kulcs: jatekosKulcs() });
   ws.onmessage = (ev) => {
     if (typeof ev.data === 'string') { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } halozatUzenet(m); }
     else vilagFogad(ev.data);
@@ -814,10 +970,47 @@ function csatlakozas(url, vissza) {              // vissza(siker, üzenet): a me
   ws.onclose = () => {
     clearTimeout(ido); if (net.ws !== ws) return;
     const volt = net.online; net.online = false; net.mas.clear(); net.varakozik = false;
-    if (!siker) { if (vissza) vissza(false, 'Nem sikerült csatlakozni a szerverhez.'); }
-    else if (volt && allapot === 'jatek') ertesites('A kapcsolat megszakadt – egyjátékos módban folytatod ezen a világon.');
+    if (!siker) { if (vissza) vissza(false, net.hiba || 'Nem sikerült csatlakozni a szerverhez.'); }
+    else if (volt && allapot === 'jatek' && !net.kilepes) { ertesites('A kapcsolat megszakadt – újracsatlakozás…'); net.ujraSzam = 0; ujrakapcsolas(); }
   };
   ws.onerror = () => {};
+}
+function ujrakapcsolas() {                        // megszakadt kapcsolat után néhány másodpercenként újra próbálkozik
+  setTimeout(() => {
+    if (net.online || net.kilepes || allapot !== 'jatek' || !net.url) return;
+    csatlakozas(net.url, (siker) => {
+      if (siker) { net.ujraSzam = 0; ertesites('Újra csatlakozva a szerverhez.'); return; }
+      if (++net.ujraSzam < 25 && !net.hiba) ujrakapcsolas(); else ertesites('Nem sikerült újracsatlakozni. Esc → Kilépés a főmenübe.');
+    }, 20000);
+  }, 4000);
+}
+function jatekosKulcs() {                         // a böngésző titkos azonosítója: ez védi a neved a szerveren
+  let k = ''; try { k = localStorage.getItem('terraria_kulcs') || ''; } catch (e) {}
+  if (!k) { for (let i = 0; i < 24; i++) k += '0123456789abcdef'[Math.floor(Math.random() * 16)]; try { localStorage.setItem('terraria_kulcs', k); } catch (e) {} }
+  return k;
+}
+function mentKuld(kenyszer) {                     // a leltár és a felszerelés mentése a szerverre
+  if (!net.online) return;
+  const adat = JSON.stringify({ leltar: leltar.map(x => x ? { id: x.id, n: x.n } : null), felszereles: { fej: felszereles.fej, test: felszereles.test, lab: felszereles.lab, kieg: felszereles.kieg } });
+  if (!kenyszer && adat === net.utolsoMent) return;
+  net.utolsoMent = adat; const o = JSON.parse(adat); o.t = 'ment'; o.hp = Math.round(harc.hp); halozatKuld(o);
+}
+function jatekosUtkozikE() {
+  for (let x = Math.floor((P.x - 11.99) / CS); x <= Math.floor((P.x + 11.99) / CS); x++) for (let y = Math.floor(P.y / CS); y <= Math.floor((P.y + 61) / CS); y++) if (szilard(x, y)) return true;
+  return false;
+}
+function mentettAlkalmaz(m) {                     // a szerveren mentett leltár, hely és élet visszaállítása
+  if (!m) return;
+  const jo = x => x === null || (x && TARGY[x.id] && x.n > 0 && x.n <= TARGY[x.id].stack);
+  if (Array.isArray(m.leltar) && m.leltar.length === 40 && m.leltar.every(jo)) { for (let i = 0; i < 40; i++) leltar[i] = m.leltar[i] ? { id: m.leltar[i].id, n: m.leltar[i].n } : null; }
+  if (m.felszereles) for (const k of EQ_KEYS) felszereles[k] = (m.felszereles[k] && TARGY[m.felszereles[k].id]) ? { id: m.felszereles[k].id, n: 1 } : null;
+  if (typeof m.x === 'number' && typeof m.y === 'number' && m.x > 40 && m.x < W * CS - 40 && m.y >= 0 && m.y < H * CS) {
+    P.x = m.x; P.y = m.y; P.vx = P.vy = 0;
+    for (let i = 0; i < 80 && jatekosUtkozikE(); i++) P.y += CS;                     // ha blokkba kerülne, feljebb teszi
+    if (jatekosUtkozikE()) { P.x = kezdoX; P.y = kezdoY; }
+    kamera.x = P.x; kamera.y = P.y + 32;
+  }
+  if (typeof m.hp === 'number' && m.hp > 0) harc.hp = Math.min(harc.mhp, Math.round(m.hp));
 }
 function vilagFogad(buf) {
   const u = net.udv; if (!u) return;
@@ -825,9 +1018,9 @@ function vilagFogad(buf) {
   magassag = new Int16Array(buf, W * H, W).slice();
   biomok = new Uint8Array(buf, W * H + W * 2, W).slice();
   mag = u.mag; kezdoX = u.kezdoX; kezdoY = u.kezdoY; jatekosLetrehozas();
-  dobott.length = 0; for (const d of u.dobottak) targyDobas(d.id, d.n, d.x, d.y, d.vx, d.vy, 0, d.sid);
+  harcReset(); dobott.length = 0; for (const d of u.dobottak) targyDobas(d.id, d.n, d.x, d.y, d.vx, d.vy, 0, d.sid);
   net.id = u.id; net.mas.clear(); for (const j of u.jatekosok) if (j.id !== u.id) net.mas.set(j.id, masUj(j.id, j.nev));
-  leltarAlap(); net.online = true; net.varakozik = false; kesz = true; allapot = 'jatek'; szunet = false; menuRejt(); ertesites('Csatlakozva a szerverhez.');
+  leltarAlap(); mentettAlkalmaz(u.mentett); net.utolsoMent = ''; net.online = true; net.varakozik = false; kesz = true; allapot = 'jatek'; szunet = false; menuRejt(); ertesites('Csatlakozva a szerverhez.');
   if (net.sikerJelez) net.sikerJelez();
 }
 function masUj(id, nev) { return { id, nev, x: kezdoX, y: kezdoY, dx: kezdoX, dy: kezdoY, vx: 0, vy: 0, nez: 1, foldon: true, anim: 0, swing: 0, kez: 0 }; }
@@ -836,18 +1029,24 @@ function halozatUzenet(m) {
     case 'udv': net.udv = m; break;
     case 'belepett': if (m.id !== net.id) net.mas.set(m.id, masUj(m.id, m.nev)); break;
     case 'kilepett': net.mas.delete(m.id); break;
-    case 'poz': { let p = net.mas.get(m.id); if (!p) { p = masUj(m.id, '?'); p.dx = m.x; p.dy = m.y; net.mas.set(m.id, p); } Object.assign(p, { x: m.x, y: m.y, vx: m.vx, vy: m.vy, nez: m.nez, foldon: m.foldon, anim: m.anim, swing: m.swing, kez: m.kez }); break; }
+    case 'poz': { let p = net.mas.get(m.id); if (!p) { p = masUj(m.id, '?'); p.dx = m.x; p.dy = m.y; net.mas.set(m.id, p); } Object.assign(p, { x: m.x, y: m.y, vx: m.vx, vy: m.vy, nez: m.nez, foldon: m.foldon, anim: m.anim, swing: m.swing, kez: m.kez, hp: m.hp, mhp: m.mhp }); break; }
     case 'tile': if (m.tx >= 0 && m.tx < W && m.ty >= 0 && m.ty < H) vilag[m.ty * W + m.tx] = m.id; break;
     case 'dobott': targyDobas(m.id, m.n, m.x, m.y, m.vx, m.vy, m.keses, m.sid); break;
     case 'eltunt': { const i = dobott.findIndex(d => d.sid === m.sid); if (i >= 0) dobott.splice(i, 1); break; }
     case 'kapott': { const maradt = hozzaad(m.id, m.n); if (maradt > 0) dobasKuld(m.id, maradt, P.x, P.y + 40, 0, 3, 60); break; }
     case 'chat': chatHozzaad(m.nev, m.msg); break;
+    case 'hiba': net.hiba = m.msg; break;
+    case 'ell': ellensegFrissit(m.l); break;
+    case 'seb': jatekosSebzes(m.dmg, m.kx); break;
+    case 'talalat': szovegLebeg(m.x, m.y + 30, String(m.dmg), m.krit ? '#ffd84a' : '#ffffff'); break;
+    case 'lov': nyilak.push({ x: m.x, y: m.y, vx: m.vx, vy: m.vy, kor: 0, dmg: 0, sajat: false }); break;
   }
 }
 function halozatTick() {
   if (!net.online) return;
   for (const p of net.mas.values()) { p.dx += (p.x - p.dx) * 0.35; p.dy += (p.y - p.dy) * 0.35; if (p.foldon && Math.abs(p.vx) > 0.5) p.anim++; else if (p.foldon) p.anim = 0; }
-  if (++net.szamlalo % 3 === 0) { const s = leltar[kijelolt]; halozatKuld({ t: 'poz', x: Math.round(P.x * 10) / 10, y: Math.round(P.y * 10) / 10, vx: P.vx, vy: P.vy, nez: P.nez, foldon: P.foldon, anim: P.anim, swing: P.swing, kez: s ? s.id : 0 }); }
+  if (net.szamlalo % 600 === 599) mentKuld(false);
+  if (++net.szamlalo % 3 === 0) { const s = leltar[kijelolt]; halozatKuld({ t: 'poz', x: Math.round(P.x * 10) / 10, y: Math.round(P.y * 10) / 10, vx: P.vx, vy: P.vy, nez: P.nez, foldon: P.foldon, anim: P.anim, swing: P.swing, kez: s ? s.id : 0, hp: harc.hp, mhp: harc.mhp }); }
 }
 function masokRajz(cx, cy) {
   if (!net.online) return;
@@ -859,6 +1058,7 @@ function masokRajz(cx, cy) {
     if (p.kez && KEP.kis[p.kez]) { ctx.translate(10, py + 36); ctx.rotate(0.25); ctx.drawImage(KEP.kis[p.kez], -4, -20); }
     ctx.restore();
     szoveg(p.nev, px, py - 24, 18, '#ffffff', 'center');
+    if (p.mhp && p.hp < p.mhp) { ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(px - 22, py - 2, 44, 6); ctx.fillStyle = '#e04a4a'; ctx.fillRect(px - 21, py - 1, Math.max(0, 42 * p.hp / p.mhp), 4); }
   }
 }
 // --- chat
@@ -907,7 +1107,7 @@ function leltarAlap() {                          // induló készlet: csákány 
 }
 function jatekUj(magSzoveg, nev) {
   if (nev) mentBeall('nev', nev);
-  ujVilag(magSzovegbol(magSzoveg)); jatekosLetrehozas(); leltarAlap();
+  ujVilag(magSzovegbol(magSzoveg)); jatekosLetrehozas(); leltarAlap(); harcReset();
   net.online = false; net.mas.clear(); allapot = 'jatek'; szunet = false; kesz = true; menuRejt();
 }
 function szunetToggle() {
@@ -916,6 +1116,7 @@ function szunetToggle() {
   if (szunet) panelMutat('m-szunet'); else menuRejt();
 }
 function fomenuKilepes() {
+  net.kilepes = true; mentKuld(true); ellensegek.length = 0;
   const regi = net.ws; net.ws = null; if (regi) { try { regi.close(); } catch (e) {} }
   net.online = false; net.mas.clear(); chatZarBiztos();
   ujVilag(Math.floor(Math.random() * 1e9)); kamera.x = CX * CS; kamera.y = (magassag[CX] + 4) * CS;      // új háttér-világ
@@ -937,15 +1138,25 @@ function alapSzerver() {
   return beall('szerver', 'ws://localhost:8080');
 }
 function nevOlvas() { const m = elem('i-nev'); const n = (m.value || '').trim().slice(0, 16) || ('Játékos' + Math.floor(100 + Math.random() * 900)); m.value = n; mentBeall('nev', n); return n; }
-function menuCsatlakozas() {
-  const url = elem('i-szerver').value.trim(), al = elem('csat-allapot'), gomb = elem('b-kapcs');
+function kapcsolodjMenubol(url, al, gombok, sajatCim) {     // közös a "Csatlakozás szerverhez" és a "Közös szerver" gombnál
   al.className = 'allapot';
   if (!/^wss?:\/\//i.test(url)) { al.textContent = 'A cím így kezdődjön: ws:// vagy wss://'; return; }
   if (typeof location !== 'undefined' && location.protocol === 'https:' && /^ws:\/\//i.test(url) && !/^ws:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/i.test(url)) {
     al.textContent = 'HTTPS oldalról csak wss:// vagy localhost cím érhető el (lásd a súgót).'; return;
   }
-  nevOlvas(); mentBeall('szerver', url); al.className = 'allapot jo'; al.textContent = 'Csatlakozás…'; gomb.disabled = true;
-  csatlakozas(url, (siker, uz) => { gomb.disabled = false; if (!siker) { al.className = 'allapot'; al.textContent = uz; } else al.textContent = ''; });
+  nevOlvas(); if (sajatCim) mentBeall('szerver', url);
+  al.className = 'allapot jo'; al.textContent = 'Csatlakozás…'; gombok.forEach(g => { g.disabled = true; });
+  const ebreszto = setTimeout(() => { al.textContent = 'A szerver ébredezik – az első csatlakozás akár 1 percig is eltarthat…'; }, 6000);
+  csatlakozas(url, (siker, uz) => { clearTimeout(ebreszto); gombok.forEach(g => { g.disabled = false; }); if (!siker) { al.className = 'allapot'; al.textContent = uz; } else al.textContent = ''; }, 75000);
+}
+function menuCsatlakozas() { kapcsolodjMenubol(elem('i-szerver').value.trim(), elem('csat-allapot'), [elem('b-kapcs')], true); }
+function kozosSzerverAllapot() {                 // a menü megnyitásakor "felébreszti" és lekérdezi a közös szervert
+  const el = elem('kozos-allapot'), url = B.kozosSzerver.replace(/^ws/i, 'http').replace(/\/$/, '') + '/allapot';
+  if (typeof fetch !== 'function') return;
+  el.textContent = 'Közös szerver: ébresztés…';
+  const ct = typeof AbortController === 'function' ? new AbortController() : null; const to = setTimeout(() => { if (ct) ct.abort(); }, 70000);
+  fetch(url, ct ? { signal: ct.signal } : {}).then(r => r.json()).then(j => { clearTimeout(to); el.textContent = 'Közös szerver: elérhető · ' + j.jatekosok + ' játékos online'; })
+    .catch(() => { clearTimeout(to); el.textContent = 'Közös szerver: most nem érhető el'; });
 }
 function menuInit() {
   const kattint = (id, f) => elem(id).addEventListener('click', f);
@@ -958,13 +1169,199 @@ function menuInit() {
   kattint('b-teljes', () => { try { if (document.fullscreenElement) document.exitFullscreen(); else document.documentElement.requestFullscreen(); } catch (e) {} });
   const info = elem('c-info'); info.checked = infoLathato; info.addEventListener('change', () => { infoLathato = info.checked; mentBeall('info', infoLathato ? '1' : '0'); });
   elem('i-nev').value = beall('nev', ''); elem('i-szerver').value = alapSzerver();
+  if (B.kozosSzerver) { const kb = elem('b-kozos'); kb.hidden = false; kb.addEventListener('click', () => kapcsolodjMenubol(B.kozosSzerver, elem('kozos-allapot'), [kb, elem('b-csat')], false)); kozosSzerverAllapot(); }
   elem('i-mag').addEventListener('keydown', e => { if (e.key === 'Enter') elem('b-indit').click(); });
   elem('i-szerver').addEventListener('keydown', e => { if (e.key === 'Enter') elem('b-kapcs').click(); });
   menuEl.addEventListener('keydown', e => e.stopPropagation());
 }
 
+// ---------- 15. HARC: ÉLET, ELLENFELEK, FEGYVEREK (0.6) ----------
+const HARC_ = window.HARC;
+const harc = { hp: 100, mhp: 100, sebezhetetlen: 0, villan: 0, halott: false, ujraszul: 0, tamad: 0, swing: 0, swingMax: 20, talalt: new Set(), regen: 0, ital: 0 };
+let ellensegek = [], ellenId = 1, ellenSzamlalo = 0;
+const szovegek = [], nyilak = [];
+const ellenCtx = {
+  W, H, szilard: (tx, ty) => szilard(tx, ty), get magassag() { return magassag; }, biom: tx => biomok[tx],
+  jatekosok: [], rng: Math.random, kovId: () => ellenId++, max: 8,
+};
+function harcReset() {
+  harc.hp = harc.mhp = 100; harc.halott = false; harc.sebezhetetlen = 0; harc.villan = 0; harc.tamad = 0; harc.swing = 0; harc.ital = 0; harc.regen = 0;
+  ellensegek.length = 0; szovegek.length = 0; nyilak.length = 0;
+}
+function szovegLebeg(x, y, s, szin) { szovegek.push({ x, y, s, szin, kor: 0 }); if (szovegek.length > 60) szovegek.shift(); }
+
+// --- a játékos sebződése, halála
+function jatekosSebzes(dmg, kx) {
+  if (harc.halott || harc.sebezhetetlen > 0) return;
+  const d = Math.max(1, dmg - vedelem());                       // a páncél védelme levonódik
+  harc.hp -= d; harc.sebezhetetlen = 45; harc.villan = 24; harc.regen = 0;
+  P.vx = kx * 5; P.vy = 5; P.foldon = false;
+  szovegLebeg(P.x, P.y + 70, '-' + d, '#ff6b6b');
+  if (harc.hp <= 0) meghal();
+}
+function meghal() {
+  harc.hp = 0; harc.halott = true; harc.ujraszul = 180; bill.balra = bill.jobbra = bill.ugras = false; egerNyomva.bal = egerNyomva.jobb = false;
+  if (net.online) halozatKuld({ t: 'meghalt' });
+}
+function ujraeled() { harc.hp = harc.mhp; harc.halott = false; harc.sebezhetetlen = 120; jatekosLetrehozas(); }
+
+// --- ellenfelek találata (kard, nyíl)
+function ellenHalal(e) {                                         // egyjátékos módban
+  const i = ellensegek.indexOf(e); if (i >= 0) ellensegek.splice(i, 1);
+  for (const [id, n] of HARC_.zsakmany(e, Math.random)) targyDobas(id, n, e.x, e.y + 20, (Math.random() - 0.5) * 3, 3, 15);
+}
+function ellenTalalat(e, dmgAlap, kb) {
+  let dmg = Math.max(1, Math.round(dmgAlap * (0.9 + Math.random() * 0.2))); const krit = Math.random() < 0.05; if (krit) dmg *= 2;
+  const kx = P.nez * (kb || 3) / 4.5;
+  if (net.online) { halozatKuld({ t: 'tamad', id: e.id, dmg, kx, krit }); return; }     // a szerver dönt, és visszaküldi a találatot
+  const t = HARC_.TIPUS[e.t]; szovegLebeg(e.x, e.y + t.h + 10, String(dmg), krit ? '#ffd84a' : '#ffffff');
+  if (HARC_.sebez(e, dmg, kx)) ellenHalal(e);
+}
+function ellenDoboz(e) { const t = HARC_.TIPUS[e.t], x = e.dx !== undefined ? e.dx : e.x, y = e.dy !== undefined ? e.dy : e.y; return { x0: x - t.w / 2, x1: x + t.w / 2, y0: y, y1: y + t.h }; }
+function fegyverAdat() { const d = kijeloltTargy(); return d && d.tipus === 'fegyver' ? d : null; }
+
+// --- támadás: kard-csapás, íjlövés, ivás
+function nyilLoves(f) {
+  const slotI = leltar.findIndex(s => s && s.id === 306);
+  if (slotI < 0) { szovegLebeg(P.x, P.y + 80, 'Nincs nyíl', '#ffb4b4'); harc.tamad = 20; return; }
+  leltar[slotI].n--; if (leltar[slotI].n <= 0) leltar[slotI] = null;
+  const ox = P.x, oy = P.y + 44, wx = kamX() + (mouse.x - VW / 2), wy = kamY() + (VH / 2 - mouse.y);
+  const dx = wx - ox, dy = wy - oy, d = Math.hypot(dx, dy) || 1, v = 14;
+  const ny = { x: ox, y: oy, vx: dx / d * v, vy: dy / d * v, kor: 0, dmg: f.sebzes, kb: f.kb, sajat: true };
+  nyilak.push(ny); harc.swing = 1; harc.swingMax = 10;
+  if (net.online) halozatKuld({ t: 'lov', x: ox, y: oy, vx: ny.vx, vy: ny.vy });
+}
+function tamadasLepes() {
+  if (harc.tamad > 0) harc.tamad--;
+  if (harc.swing > 0) { harc.swing++; if (harc.swing > harc.swingMax) harc.swing = 0; }
+  const f = fegyverAdat();
+  if (f && f.faj === 'kard' && harc.swing >= 3 && harc.swing <= 12) {            // a csapás aktív szakasza
+    const x0 = P.nez > 0 ? P.x + 2 : P.x - 66, box = { x0, x1: x0 + 64, y0: P.y - 6, y1: P.y + 72 };
+    for (const e of ellensegek) {
+      if (harc.talalt.has(e.id)) continue; const b = ellenDoboz(e);
+      if (box.x0 < b.x1 && box.x1 > b.x0 && box.y0 < b.y1 && box.y1 > b.y0) { harc.talalt.add(e.id); ellenTalalat(e, f.sebzes, f.kb); }
+    }
+  }
+  if (!f || !egerNyomva.bal || felulet() || harc.tamad > 0) return;
+  P.nez = (mouse.x > VW / 2 + P.x - kamX()) ? 1 : -1;                              // az egér felé fordul
+  harc.tamad = f.ido;
+  if (f.faj === 'ij') nyilLoves(f); else { harc.swing = 1; harc.swingMax = Math.min(f.ido, 22); harc.talalt.clear(); }
+}
+function italLepes() {
+  const d = kijeloltTargy();
+  if (!d || d.tipus !== 'ital' || !egerNyomva.bal || felulet() || harc.ital > 0 || harc.hp >= harc.mhp) return;
+  const j = Math.min(d.gyogy, harc.mhp - harc.hp); harc.hp += j; harc.ital = 60;
+  szovegLebeg(P.x, P.y + 70, '+' + j, '#7dff7d');
+  const s = leltar[kijelolt]; s.n--; if (s.n <= 0) leltar[kijelolt] = null;
+}
+function nyilakLepes() {
+  for (let i = nyilak.length - 1; i >= 0; i--) {
+    const n = nyilak[i]; n.vy -= 0.12; n.x += n.vx; n.y += n.vy; n.kor++;
+    if (n.kor > 180 || szilardPx(n.x, n.y)) { nyilak.splice(i, 1); continue; }
+    if (!n.sajat) continue;                                                           // a másik játékos nyila csak látvány
+    for (const e of ellensegek) {
+      const b = ellenDoboz(e);
+      if (n.x > b.x0 - 4 && n.x < b.x1 + 4 && n.y > b.y0 - 4 && n.y < b.y1 + 4) { ellenTalalat(e, n.dmg, n.kb); nyilak.splice(i, 1); break; }
+    }
+  }
+}
+function szovegekLepes() { for (let i = szovegek.length - 1; i >= 0; i--) { const s = szovegek[i]; s.kor++; s.y += 0.8; if (s.kor > 55) szovegek.splice(i, 1); } }
+
+// --- ellenfelek (egyjátékos: helyben; szerveren: a szerver küldi)
+function egyEllenfelek() {
+  ellenCtx.jatekosok = [{ x: P.x, y: P.y, halott: harc.halott }];
+  if (++ellenSzamlalo % 90 === 0) { const n = HARC_.spawnKiserlet(ellenCtx, ellensegek); if (n) ellensegek.push(n); }
+  for (let i = ellensegek.length - 1; i >= 0; i--) {
+    const e = ellensegek[i]; HARC_.lep(e, ellenCtx);
+    if (HARC_.kellEltavolit(e, ellenCtx)) { ellensegek.splice(i, 1); continue; }
+    if (!harc.halott && HARC_.utkozik(e, P.x, P.y) && (e.sebCd.l === undefined || e.kor - e.sebCd.l >= 45)) { e.sebCd.l = e.kor; jatekosSebzes(HARC_.TIPUS[e.t].dmg, Math.sign(P.x - e.x) || 1); }
+  }
+}
+function ellensegFrissit(lista) {                                // a szerver teljes listája: [id,típus,x,y,vx,vy,hp,nez,anim,var,hurt]
+  const regi = new Map(ellensegek.map(e => [e.id, e])), uj = [];
+  for (const a of lista) {
+    let e = regi.get(a[0]);
+    if (!e) { e = HARC_.uj(a[1], a[2], a[3], a[0], a[9]); e.dx = a[2]; e.dy = a[3]; }
+    e.x = a[2]; e.y = a[3]; e.vx = a[4]; e.vy = a[5]; e.hp = a[6]; e.nez = a[7]; e.anim = a[8]; e.v = a[9]; e.hurt = a[10]; e.kor++; uj.push(e);
+  }
+  ellensegek = uj;
+}
+function harcTick() {
+  if (harc.sebezhetetlen > 0) harc.sebezhetetlen--;
+  if (harc.villan > 0) harc.villan--;
+  if (harc.ital > 0) harc.ital--;
+  if (harc.halott) { if (--harc.ujraszul <= 0) ujraeled(); }
+  else {
+    tamadasLepes(); italLepes();
+    if (harc.hp < harc.mhp) { if (++harc.regen > 300 && harc.regen % 60 === 0) harc.hp++; }      // 5 mp sebződés nélkül: lassú gyógyulás
+  }
+  nyilakLepes(); szovegekLepes();
+  if (net.online) { for (const e of ellensegek) { e.dx += (e.x - e.dx) * 0.4; e.dy += (e.y - e.dy) * 0.4; if (e.hurt > 0) e.hurt--; } }
+  else egyEllenfelek();
+}
+
+// --- rajzolás
+const ellenKepCache = {};
+function ellenKep(e) {
+  const kocka = e.t === 2 ? (Math.floor(e.anim / 8) % 2 ? 2 : 1) : (e.t === 3 ? (Math.floor(e.kor / 6) % 2 ? 2 : 1) : 1);
+  const kulcs = e.t + ':' + e.v + ':' + kocka;
+  if (!ellenKepCache[kulcs]) {
+    let rows, pal = PAL;
+    if (e.t === 1) { rows = ART.nyalka; const sz = [['#5cd65c', '#b8f0b8'], ['#e8d060', '#fff4b0'], ['#6ab8f0', '#d0ecff']][e.v] || ['#5cd65c', '#b8f0b8']; pal = Object.assign({}, PAL, { '4': sz[0], '5': sz[1] }); }
+    else if (e.t === 2) rows = ART['zombi_' + kocka]; else rows = ART['denever' + kocka];
+    ellenKepCache[kulcs] = pixelRajz(rows, 4, pal);
+  }
+  return ellenKepCache[kulcs];
+}
+function ellenekRajz(cx, cy) {
+  for (const e of ellensegek) {
+    const t = HARC_.TIPUS[e.t], x = e.dx !== undefined ? e.dx : e.x, y = e.dy !== undefined ? e.dy : e.y;
+    const sx = VW / 2 + x - cx, sy = VH / 2 - (y - cy); if (sx < -80 || sx > VW + 80 || sy < -100 || sy > VH + 100) continue;
+    const kep = ellenKep(e); ctx.save(); ctx.translate(Math.round(sx), 0);
+    if (e.hurt > 0 && e.hurt % 4 < 2) ctx.globalAlpha = 0.45;
+    if (e.t === 1) { const lapos = e.foldon ? 0.86 : 1.0; ctx.drawImage(kep, -16, Math.round(sy - 28 * lapos), 32, 32 * lapos); }
+    else if (e.t === 2) { ctx.scale(e.nez, 1); ctx.drawImage(kep, -16, Math.round(sy - 62)); }
+    else { ctx.scale(e.nez, 1); ctx.drawImage(kep, -16, Math.round(sy - 7 - 16)); }
+    ctx.restore(); ctx.globalAlpha = 1;
+    if (e.hp < t.hp) { const bx = Math.round(sx) - 18, by = Math.round(sy - t.h - 12); ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(bx, by, 36, 6); ctx.fillStyle = '#e04a4a'; ctx.fillRect(bx + 1, by + 1, Math.max(0, 34 * e.hp / t.hp), 4); }
+  }
+}
+function nyilakRajz(cx, cy) {
+  for (const n of nyilak) {
+    const sx = VW / 2 + n.x - cx, sy = VH / 2 - (n.y - cy); ctx.save(); ctx.translate(sx, sy); ctx.rotate(-Math.atan2(n.vy, n.vx));
+    ctx.fillStyle = '#d9c08a'; ctx.fillRect(-12, -1.5, 22, 3); ctx.fillStyle = '#e8e8f0'; ctx.fillRect(10, -3, 5, 6); ctx.fillStyle = '#f6d046'; ctx.fillRect(-14, -3, 4, 6); ctx.restore();
+  }
+}
+function szovegekRajz(cx, cy) { for (const s of szovegek) { ctx.globalAlpha = Math.max(0, 1 - s.kor / 55); szoveg(s.s, VW / 2 + s.x - cx, VH / 2 - (s.y - cy) - 12, 24, s.szin, 'center'); } ctx.globalAlpha = 1; }
+function kezbenRajz(def, py) {                                   // a játékos kezében lévő tárgy; a csapás animációja
+  if (!def || !(def.tipus === 'csakany' || def.tipus === 'fejsze' || def.tipus === 'blokk' || def.tipus === 'fegyver' || def.tipus === 'ital')) return;
+  if (def.tipus === 'fegyver' && def.faj === 'kard') {
+    const t = harc.swing > 0 ? harc.swing / harc.swingMax : -1;
+    ctx.translate(8, py + 38);
+    if (t >= 0) {
+      ctx.rotate(-1.9 + t * 2.9); ctx.drawImage(KEP.ikon[def.id], -6, -52);                    // a kard körívben lendül
+      if (t > 0.1 && t < 0.75) { ctx.strokeStyle = 'rgba(255,255,255,' + (0.7 - t * 0.7) + ')'; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(0, 0, 50, -1.5, -1.5 + 1.8 * t * 1.2); ctx.stroke(); }
+    } else { ctx.rotate(0.35); ctx.drawImage(KEP.ikon[def.id], -6, -44); }
+    return;
+  }
+  if (def.tipus === 'fegyver') { ctx.translate(12, py + 34); ctx.rotate(-0.1); ctx.drawImage(KEP.ikon[def.id], -12, -24, 36, 36); return; }   // íj
+  const mozog = banya.tx >= 0 || lerakasVar > 0;                    // csak bányászáskor / lerakáskor lendül a kéz
+  ctx.translate(10, py + 36); ctx.rotate(mozog ? Math.sin(P.swing * 0.45) * 0.9 - 0.2 : 0.25); ctx.drawImage(KEP.kis[def.id], -4, -20);
+}
+function harcHud() {
+  if (harc.villan > 0 && harc.villan % 6 < 3) { ctx.fillStyle = 'rgba(255,0,0,0.14)'; ctx.fillRect(0, 0, VW, VH); }
+  const x = VW / 2 - 210, y = VH - 78, w = 420, h = 24, r = Math.max(0, harc.hp / harc.mhp);
+  ctx.fillStyle = 'rgba(0,0,0,.65)'; ctx.fillRect(x - 4, y - 4, w + 8, h + 8);
+  ctx.fillStyle = r > 0.5 ? '#45c445' : (r > 0.25 ? '#e0b030' : '#e04040'); ctx.fillRect(x, y, w * r, h);
+  szoveg('Élet ' + Math.ceil(harc.hp) + ' / ' + harc.mhp + (vedelem() ? '   ·   Védelem ' + vedelem() : ''), VW / 2, y + 1, 19, '#ffffff', 'center');
+  if (harc.halott) {
+    ctx.fillStyle = 'rgba(120,0,0,0.45)'; ctx.fillRect(0, 0, VW, VH);
+    szoveg('Meghaltál!', VW / 2, VH / 2 - 60, 64, '#ffffff', 'center'); szoveg('Újraéledés: ' + Math.ceil(harc.ujraszul / 60) + ' mp', VW / 2, VH / 2 + 20, 30, '#ffe14a', 'center');
+  }
+}
+
 // ---------- 11. FŐ CIKLUS (fix 60 lépés/mp, függetlenül a monitor frissítésétől) ----------
-function tick() { if (!kesz) return; if (allapot === 'menu') { menuHatter(); return; } if (szunet && !net.online) return; jatekosLepes(); banyaszat(); lerakas(); dobottLepes(); kameraLepes(); halozatTick(); }
+function tick() { if (!kesz) return; if (allapot === 'menu') { menuHatter(); return; } if (szunet && !net.online) return; if (!harc.halott) { jatekosLepes(); banyaszat(); lerakas(); } dobottLepes(); kameraLepes(); halozatTick(); harcTick(); }
 function indit() {
   kepekKeszitese(); illeszt();
   infoLathato = beall('info', '1') === '1';
@@ -986,6 +1383,7 @@ window.JATEK = {
   get vilag() { return vilag; }, get magassag() { return magassag; }, get biomok() { return biomok; }, get kezben() { return kezben; }, get szemet() { return szemet; },
   get kijelolt() { return kijelolt; }, set kijelolt(v) { kijelolt = v; }, get leltarNyitva() { return leltarNyitva; },
   get allapot() { return allapot; }, get szunet() { return szunet; }, get infoLathato() { return infoLathato; }, menuInit, jatekUj, fomenuKilepes, szunetToggle, magSzovegbol, alapSzerver, menuHatter,
+  harc, HARC_, ellenCtx, get ellensegek() { return ellensegek; }, nyilak, szovegek, jatekosSebzes, ellenTalalat, harcTick, ujraeled, harcReset, nyilLoves, tamadasLepes, fegyverAdat, ellensegFrissit, mentKuld, jatekosKulcs, ujrakapcsolas,
   net, RECEPT, craftol, craftFrissit, craftAllapot, csatlakozas, csempeBeallit, halozatTick, masokRajz, chatRajz, craftRajz, get craftNyitva() { return craftNyitva; }, set craftNyitva(v) { craftNyitva = v; },
   tick, rajzol, ujVilag, jatekosLetrehozas, slotKattintas, hozzaad, dobasKiVal, kezbenDobas, vedelem, egerCsempe, slotLista, kepekKeszitese, szilard,
   billLe, billFel, egerLe, egerFel, tesztKeszlet, ujJatek, indit, set kesz(v) { kesz = v; },
